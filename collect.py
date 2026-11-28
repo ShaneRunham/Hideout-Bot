@@ -195,7 +195,8 @@ USER_UNITS = {"vice-tv.service": "TV home service (vice-tv)", "couch-tv-bridge.s
               "jarvis-assist-tts.service": "JARVIS voice for Assist (jarvis-assist-tts)",
               "jarvis-assist-claude.service": "JARVIS Claude agent for Assist (jarvis-assist-claude)",
               "syncthing.service": "PSP save sync with the tablet (Syncthing)",
-              "vice-football.service": "London/England scores (vice-football)"}
+              "vice-football.service": "London/England scores (vice-football)",
+              "inspect-bot.service": "DPGS Security Discord bot (inspect-bot)"}
 
 
 def user_units() -> dict[str, bool]:
