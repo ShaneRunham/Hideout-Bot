@@ -17,6 +17,7 @@ BACKUP_LATEST = "/mnt/storage/backups/fedora/latest"
 MOUNTS = ("/", "/mnt/storage")
 HEARTBEAT_OK = os.path.expanduser("~/.local/state/homelab-heartbeat")
 BOOT_GRACE = 5 * 60  # Uptime Kuma takes a minute or two to answer after boot: don't alert on it before this
+BACKUP_KUMA_GRACE = 3 * 60  # the 03:30 backup stops Uptime Kuma; ignore it while it runs and this long after it finishes
 HEARTBEAT_LATE = 15 * 60  # pings go every 5 min; healthchecks.io itself alerts after 5 + 15 min
 UNITS = ("homelab-backup.service", "homelab-update.service", "homelab-smart-check.service", "homelab-scrub.service")
 
@@ -95,6 +96,10 @@ def _units():
     return res
 
 
+def _backup_running():
+    return _cmd(["systemctl", "is-active", "homelab-backup.service"])[1].strip() in ("activating", "active")
+
+
 RADIO_STREAM = "http://127.0.0.1:3004/vice-radio"
 
 
@@ -140,7 +145,7 @@ def snapshot(extra: dict | None = None) -> dict:
     r = parallel({"cpu": lambda: psutil.cpu_percent(interval=0.5), "containers": _containers, "kuma": _kuma,
                   "tailscale": _tailscale, "units": _units, "speed": _speed, "sata_errors": sata_errors,
                   "ci_failed": ci_failed, "expiries": expiries, "radio_stream": radio_stream,
-                  "football_age": football_age, **(extra or {})})
+                  "football_age": football_age, "backup_running": _backup_running, **(extra or {})})
     s["cpu"] = r.pop("cpu") or 0.0
     s["speed"], s["speed_slow"] = r.pop("speed") or (None, None)
     s["units"] = r.pop("units") or {}
@@ -328,15 +333,19 @@ def problems(s: dict, hot_count: int = 0) -> dict[str, str]:
             p[f"disk:{m}"] = f"`{m}` isn't mounted"
         elif d[0] >= DISK_PCT:
             p[f"disk:{m}"] = f"`{m}` is {d[0]:.0f}% full"
+    # the backup stops Uptime Kuma for its copy (backup/homelab-backup.sh): not a problem
+    kuma_paused = s.get("backup_running") or (s["backup"] is not None and s["backup"][1] < BACKUP_KUMA_GRACE)
     if s["containers"] is None:
         p["docker"] = "Can't reach Docker"
     else:
         for name, (state, status) in s["containers"].items():
+            if name == "uptime-kuma" and kuma_paused:
+                continue
             if state != "running":
                 p[f"container:{name}"] = f"Container `{name}` is {state} ({status})"
             elif "(unhealthy)" in status:  # running but failing its own health check, e.g. hung
                 p[f"container:{name}"] = f"Container `{name}` is unhealthy ({status})"
-    if s.get("uptime", BOOT_GRACE) < BOOT_GRACE:
+    if s.get("uptime", BOOT_GRACE) < BOOT_GRACE or kuma_paused:
         pass
     elif s["kuma"] is None:
         p["kuma"] = "Uptime Kuma isn't answering"

@@ -53,6 +53,12 @@ class Problems(unittest.TestCase):
         for key, snap in cases.items():
             self.assertIn(key, collect.problems(snap), key)
 
+    def test_kuma_down_during_backup(self):
+        down = {"containers": {"uptime-kuma": ("exited", "Exited (0)")}, "kuma": None}
+        for snap in (bad(backup_running=True, **down), bad(backup=("new", 60), **down)):
+            self.assertEqual(collect.problems(snap), {})
+        self.assertEqual(set(collect.problems(bad(backup=("old", 600), **down))), {"container:uptime-kuma", "kuma"})
+
     def test_expiry_far_off_or_expired(self):
         far = {"x": (1e9 + 30 * 86400, "")}
         self.assertNotIn("expiry:x", collect.problems(bad(time=1e9, expiries=far)))
