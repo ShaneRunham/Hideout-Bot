@@ -1,8 +1,7 @@
 """Artwork for the Hideout bot and server (2026-11-25; was the GTA VI "Vice" art): the misty fjord the TV, the phone
 and the HA panel show (assets/scenes/fjord-*.jpg, stills of Pexels video 9580491, graded like the TV's loop) for the
-profile banner and the card headers (#status, #control, #claude, #commands, #welcome, crew guide); the Hideout
-doorway (the same mark as Hideout Phone's icon) for the bot's avatar and the server icon; the flat status-light
-emojis. The type is set like the TV home: white, a small tracked caption over a tight title.
+profile banner and the card headers (#claude, #commands, #welcome, crew guide); the Hideout
+doorway for the bot's avatar and the server icon. The type is set like the TV home: white, a small tracked caption over a tight title.
 Run: ~/.local/share/homelab-bot-venv/bin/python make_art.py   (then restart the bot; it re-applies changed art)"""
 import os
 
@@ -12,8 +11,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "assets")
 FONT = "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf"  # Adwaita Sans is Inter, the TV home's typeface
 INK = (9, 10, 12)  # the TV home's scrim colour (graphite)
-LIGHTS = {"v_ok": (126, 226, 168), "v_warn": (255, 197, 107), "v_bad": (255, 138, 122)}  # as on the TV home
-OFF, REST = (154, 156, 163), (205, 208, 216)
 
 
 def font(size, weight):
@@ -83,31 +80,7 @@ def header(src, box, caption, title, name):
     img.convert("RGB").save(os.path.join(OUT, name), **({"quality": 88} if name.endswith(".jpg") else {}))
 
 
-def light(colour, ring=False):
-    S, r = 512, 120
-    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    box = (S / 2 - r, S / 2 - r, S / 2 + r, S / 2 + r)
-    if ring:
-        d.ellipse(box, outline=colour + (255,), width=44)
-    else:
-        d.ellipse(box, fill=colour + (255,))
-    return img.resize((128, 128), Image.LANCZOS)
-
-
-def crescent(colour):
-    S, r = 512, 130
-    mask = Image.new("L", (S, S), 0)
-    d = ImageDraw.Draw(mask)
-    d.ellipse((S / 2 - r, S / 2 - r, S / 2 + r, S / 2 + r), fill=255)
-    d.ellipse((S / 2 - r + 90, S / 2 - r - 50, S / 2 + r + 90, S / 2 + r - 50), fill=0)
-    img = Image.new("RGBA", (S, S), colour + (0,))
-    img.putalpha(mask)
-    return img.resize((128, 128), Image.LANCZOS)
-
-
 def main():
-    os.makedirs(os.path.join(OUT, "emoji"), exist_ok=True)
     # the bot's avatar and the server icon: the Hideout doorway
     door(512).save(os.path.join(OUT, "icon.png"))
     door(512).save(os.path.join(OUT, "server-icon.png"))
@@ -116,16 +89,11 @@ def main():
     scrim(ban, left=0.0, bottom=0.25, overall=0.12)
     ban.convert("RGB").save(os.path.join(OUT, "banner.png"))
     # card headers: one part of the fjord per card, the same scrim and type on each
-    header(*scene("fjord-9.jpg", 330), "Hideout · fedora", "Status", "status.jpg")
-    header(*scene("fjord-1.jpg", 520), "Hideout · fedora", "Control", "control.png")
     header(*scene("fjord-17.jpg", 250), "Hideout · fedora", "Claude", "claude.png")
     header(*scene("fjord-9.jpg", 240), "Hideout · fedora", "Commands", "commands.png")
     header(*scene("fjord-17.jpg", 560), "The Hideout", "Welcome", "welcome.png")
     header(*scene("fjord-9.jpg", 700), "The Hideout", "Crew guide", "crew-guide.png")
-    emojis = {**{k: light(c) for k, c in LIGHTS.items()}, "v_off": light(OFF, ring=True), "v_rest": crescent(REST)}
-    for name, im in emojis.items():
-        im.save(os.path.join(OUT, "emoji", name + ".png"))
-    print("assets: icon.png server-icon.png banner.png status.jpg control.png claude.png commands.png welcome.png crew-guide.png emoji/v_*.png")
+    print("assets: icon.png server-icon.png banner.png claude.png commands.png welcome.png crew-guide.png")
 
 
 if __name__ == "__main__":

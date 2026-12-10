@@ -1,5 +1,5 @@
-"""Building and dressing the server: channels and categories (LAYOUT), icon, banner, roles, emoji, the
-headers in #control and #claude, and the pinned guide in #commands."""
+"""Building and dressing the server: channels and categories (LAYOUT), icon, banner, roles, the header in
+#claude, and the pinned guides in #commands, #welcome and #crew-guide."""
 from __future__ import annotations
 
 import os
@@ -7,9 +7,9 @@ import os
 import discord
 
 
-from common import ABOUT, BANNER, BOSS_COLOUR, BOSS_ROLE, BOT_NAME, CLAUDE_ART, CLAUDE_INTRO, COMMANDS_ART, CONTROL_ART, CREW_CATEGORIES, CREW_CHANNELS, CREW_GUIDE_ART, CREW_ROLE, DEFAULTS, EMOJI_DIR, ICON, LAYOUT, OLD_BOSS_ROLES, OLD_CATEGORIES, PUBLIC_CATEGORIES, RADIO_NAME, READ_ONLY, SERVER_ICON, SERVER_NAME, THEME, VOICE, WELCOME_ART, log, save_state
+from common import ABOUT, BANNER, BOSS_COLOUR, BOSS_ROLE, BOT_NAME, CLAUDE_ART, CLAUDE_INTRO, COMMANDS_ART, CREW_CATEGORIES, CREW_CHANNELS, CREW_GUIDE_ART, CREW_ROLE, DEFAULTS, ICON, LAYOUT, OLD_BOSS_ROLES, OLD_CATEGORIES, PUBLIC_CATEGORIES, SERVER_ICON, SERVER_NAME, THEME, VOICE, WELCOME_ART, log, save_state
 import cards
-from views import ControlPanel, WelcomeCard
+from views import WelcomeCard
 
 
 class ServerMixin:
@@ -47,7 +47,7 @@ class ServerMixin:
             cats[cat_key] = cat.id
             open_to_crew = cat_key in CREW_CATEGORIES
             if open_to_crew and cat.overwrites_for(crew) != crew_ok:
-                await cat.set_permissions(crew, overwrite=crew_ok, reason="Crew can see gaming and the radio")
+                await cat.set_permissions(crew, overwrite=crew_ok, reason="Crew can see gaming and the lounge")
             if cat_key in PUBLIC_CATEGORIES and cat.overwrites_for(g.default_role) != read_only:
                 await cat.set_permissions(g.default_role, overwrite=read_only, reason="Newcomers can read the welcome")
             if cat.name != cat_name:
@@ -59,8 +59,7 @@ class ServerMixin:
                     c = await g.create_text_channel(name, category=cat, topic=topic)
                     chans[key] = c.id
                     created.append(key)
-                # #status's name follows the health afterwards (apply_look), so only its topic is kept here
-                elif c.topic != topic or (c.name != name and key != "status"):
+                elif c.topic != topic or c.name != name:
                     await c.edit(name=name, topic=topic)
                 if key in CREW_CHANNELS and c.overwrites_for(crew) != crew_read:
                     await c.set_permissions(crew, overwrite=crew_read, reason="The Crew's guide")
@@ -74,17 +73,10 @@ class ServerMixin:
                 elif c.name != name:
                     await c.edit(name=name)
                 want.append(c)
-            radio_ch = g.get_channel(chans.get("radio", 0))
-            if cat_key == "lounge" and radio_ch:
-                if radio_ch.name != RADIO_NAME:
-                    await radio_ch.edit(name=RADIO_NAME)
-                want.append(radio_ch)
-            if open_to_crew:  # channels with their own overwrites (the radio's) don't follow the category
-                read_only_ids = {chans.get(k) for k in READ_ONLY}
+            if open_to_crew:  # make sure each channel carries the Crew's access
                 for c in want:
-                    ok = crew_read if c.id in read_only_ids else crew_ok
-                    if c.overwrites_for(crew) != ok:
-                        await c.set_permissions(crew, overwrite=ok, reason="Crew can see gaming and the radio")
+                    if c.overwrites_for(crew) != crew_ok:
+                        await c.set_permissions(crew, overwrite=crew_ok, reason="Crew can see gaming and the lounge")
             placed.append((cat, want))
         # regroup and reorder in one bulk call, only when something is out of place (move() per channel works from
         # a cache that lags behind its own earlier moves)
@@ -116,7 +108,6 @@ class ServerMixin:
         save_state(self.state)
         if created:
             log.info("Created channels: %s", ", ".join(created))
-        await self.ensure_header("control", CONTROL_ART, ControlPanel(self, chans.get("logs", 0)))
         await self.ensure_header("claude", CLAUDE_ART, cards.Card(cards.card(
             "accent", cards.picture("attachment://claude.png"),
             cards.text(CLAUDE_INTRO))))
@@ -140,25 +131,12 @@ class ServerMixin:
             cards.text("### 💬 Claude",
                        f"{ch('claude')} type to talk to Claude on the PC (images and files too)",
                        "`/ask` the same from any channel · `/new` start a fresh conversation"),
-            cards.text("### 📺 TV, consoles and music",
-                       f"{ch('control')} buttons for the PC, phone camera, TV, PS5, PS3, the light and restarting a "
-                       "service",
-                       f"{ch('tv')} paste or share a YouTube link, or type a search, to play it on the TV",
-                       "`/playtime` PS5 play time this week · `/radio` Hideout Radio in a voice channel",
-                       f"**The Crew** (Alex, Sam): newcomers see only {ch('welcome')}; **Let me in** sends you a "
-                       f"request in {ch('logs')} to approve. The Crew sees GAMING, LOUNGE and {ch('crew_help')}, "
-                       "and can use `/radio`",
-                       f"{ch('online')} who's on PSN and Switch · {ch('ps5')} {ch('switch')} {ch('minecraft')} a game card for anyone who "
-                       f"starts a game · {ch('crew_general')} chat with the Crew"),
+            cards.text("### 🎮 The Crew",
+                       f"Newcomers see only {ch('welcome')}; **Let me in** sends you a request in {ch('logs')} to "
+                       f"approve. The Crew sees GAMING, LOUNGE and {ch('crew_help')}"),
             cards.text("### 📝 Notes and reminders",
                        f"`/note` or type in {ch('notes')}: also saved to ~/Documents/notes.md",
-                       "`/remind` remind me here and on the TV (30m, 2h, 18:00…) · `/reminders` see or cancel them"),
-            cards.text("### 📊 Keeping watch",
-                       f"{ch('status')} live status every minute · {ch('logs')} what was done · {ch('alerts')} log of "
-                       "Uptime Kuma, Speedtest and disk checks (pings only when Home Assistant is down, after a crash, "
-                       "or a commit is blocked)",
-                       f"{ch('gta6')} Rockstar's GTA VI posts · phone alerts, the morning summary, Game night and "
-                       "Night are in Home Assistant"),
+                       "`/remind` remind me here (30m, 2h, 18:00…) · `/reminders` see or cancel them"),
             cards.divider(),
             cards.text("-# `/cleanup` clears recent messages in a channel · `/setup` rebuilds anything missing"))
 
@@ -186,7 +164,7 @@ class ServerMixin:
             save_state(self.state)
 
     async def quiet_notifications(self):
-        """Server default: notify on @mentions only, so alerts ping but routine log lines don't."""
+        """Server default: notify on @mentions only, so reminders ping but routine log lines don't."""
         if self.guild.default_notifications != discord.NotificationLevel.only_mentions:
             await self.guild.edit(default_notifications=discord.NotificationLevel.only_mentions)
         # Locked by default (2026-11-16, before friends join): @everyone sees no channel unless the channel opens it
@@ -239,29 +217,6 @@ class ServerMixin:
         if role not in owner.roles:
             await owner.add_roles(role, reason="Server look")
 
-    async def load_emojis(self):
-        """Upload the status lights (once), use them in #status and remove the previous look's set."""
-        if not os.path.isdir(EMOJI_DIR):
-            return
-        have = {e.name: e for e in self.guild.emojis}
-        for f in sorted(os.listdir(EMOJI_DIR)):
-            name = f.removesuffix(".png")
-            if name not in have:
-                try:
-                    with open(os.path.join(EMOJI_DIR, f), "rb") as fh:
-                        have[name] = await self.guild.create_custom_emoji(name=name, image=fh.read(),
-                                                                          reason="Server look")
-                except discord.HTTPException as e:
-                    log.warning("Couldn't add emoji %s: %s", name, e)
-                    continue
-        self.emoji = {k.removeprefix("v_"): str(e) for k, e in have.items() if k.startswith("v_")}
-        for name, old in have.items():
-            if name.startswith("vc_"):  # the neon set from the previous look
-                try:
-                    await old.delete(reason="Replaced by the new status lights")
-                except discord.HTTPException as e:
-                    log.warning("Couldn't remove emoji %s: %s", name, e)
-
     def crew_guide_card(self) -> discord.ui.Container:
         """#crew-guide: what the Crew can do (the owner's own guide is #commands)."""
         ch = lambda k: f"<#{self.state.get('channels', {}).get(k, 0)}>"
@@ -271,27 +226,17 @@ class ServerMixin:
             cards.text("-# Everything you can do here. Shane runs the server and the Hideout bot."),
             cards.divider(),
             cards.text("### 🎮 Gaming",
-                       f"{ch('online')} who's on PSN and Switch right now and what they're playing",
-                       f"{ch('ps5')} · {ch('switch')} · {ch('minecraft')} chat; when anyone starts a game, a card shows up in the "
-                       "game's channel and says how long they played when they stop",
+                       f"{ch('ps5')} · {ch('switch')} · {ch('minecraft')} chat about what to play",
                        f"{ch('party')} · {ch('mc_voice')} voice channels for playing together"),
-            cards.text("### 📻 Hideout Radio",
-                       "`/radio` plays Shane's 80s station in the voice channel you're in "
-                       f"(or in {ch('radio')}); the song shows under the channel's name",
-                       "`/radio` › **Skip** or **Stop**, or the buttons on the radio card in the voice chat. "
-                       "Skip waits while Shane's TV is playing the radio too"),
             cards.text("### 💬 Chat", f"{ch('crew_general')} for everything else"),
             cards.divider(),
-            cards.text("-# Tips: long-press the server › Notification Settings › All Messages so you don't miss chat. "
-                       "To show up in #online: PS5 › Settings › Users and Accounts › Privacy › Online Status and Now "
-                       "Playing › Friends."))
+            cards.text("-# Tip: long-press the server › Notification Settings › All Messages so you don't miss chat."))
 
     async def ensure_header(self, key: str, art: str, view: discord.ui.LayoutView, old: str | None = None):
-        """The card at the top of #control and #claude (its art is attachment://<art's file name>). Sent once, then
+        """The card at the top of #claude and the guide channels (its art is attachment://<art's file name>). Sent once, then
         edited on every start, so text and buttons stay current; the art is uploaded again only when the file changed.
         Never stops start-up: Discord twice refused this at start-up (2026-11-14: a 112-character CI container name in
-        the Restart… menu) and on_ready stopped there, so the minute loop (#status, the problems for HA) never
-        started. If anything is refused: log what was sent and carry on."""
+        the Restart… menu) and on_ready stopped there. If anything is refused: log what was sent and carry on."""
         c = self.ch(key)
         if not c:
             return

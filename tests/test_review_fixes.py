@@ -34,19 +34,6 @@ class Attachments(unittest.TestCase):
         self.assertIn("- /x/a.png", out)
 
 
-class TickOrder(unittest.TestCase):
-    def test_home_assistant_still_gets_problems_when_discord_fails(self):
-        b = bot.HomelabBot.__new__(bot.HomelabBot)
-        b.nohen, b.graph_at = 0, 0
-        b.graph_hist = mock.Mock()
-        b.full_snapshot = lambda: {"ps3_up": False, "ps3": None}
-        b.export_for_ha = mock.AsyncMock(return_value={"x": "y"})
-        b.update_status = mock.AsyncMock(side_effect=OSError("Discord is down"))
-        asyncio.run(bot.HomelabBot.tick.coro(b))
-        b.export_for_ha.assert_awaited_once()
-        b.update_status.assert_awaited_once_with(mock.ANY, {"x": "y"})
-
-
 class ResumeRetry(unittest.TestCase):
     def run_ask(self, lines, session="old"):
         calls = []

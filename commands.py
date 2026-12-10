@@ -1,4 +1,4 @@
-"""The slash commands (/getfile, /clip, /type, /note, /remind, /playtime, /radio, ...) and the
+"""The slash commands (/getfile, /clip, /type, /note, /remind, /ask, ...) and the
 right-click "Copy to PC clipboard"."""
 from __future__ import annotations
 
@@ -13,13 +13,10 @@ from discord import app_commands
 
 import cards
 import keyboard
-import playtime
-import radio
 import remind
-import wanted
 
 from typing import TYPE_CHECKING
-from common import HOME, LONDON, OwnerView, SECRET_NAME, is_crew, owner_only, run, save_attachments, save_state
+from common import HOME, LONDON, OwnerView, SECRET_NAME, owner_only, run, save_attachments, save_state
 
 if TYPE_CHECKING:
     from bot import HomelabBot
@@ -182,14 +179,13 @@ async def getfile_complete(interaction: discord.Interaction, current: str):
     return out
 
 
-@app_commands.command(description="Rebuild missing channels, the status message and the control panel")
+@app_commands.command(description="Rebuild missing channels and the pinned cards")
 @owner_only()
 async def setup(interaction: discord.Interaction):
     await interaction.response.defer(ephemeral=True, thinking=True)
     bot: HomelabBot = interaction.client
     await bot.build_server()
-    await bot.update_status(await asyncio.to_thread(bot.full_snapshot), bot.problems or None)
-    await interaction.followup.send("Channels, #status and #control checked.", ephemeral=True)
+    await interaction.followup.send("Channels and cards checked.", ephemeral=True)
 
 
 @owner_only()
@@ -248,13 +244,12 @@ async def type_cmd(interaction: discord.Interaction, text: app_commands.Range[st
     await interaction.client.post("logs", f"/type: {len(text)} characters" + (" + Enter" if enter else ""))
 
 
-@app_commands.command(description="Clear recent messages in this channel (keeps #status and the control panel)")
+@app_commands.command(description="Clear recent messages in this channel (keeps the pinned cards)")
 @app_commands.describe(count="How many recent messages to check (1-200)")
 @owner_only()
 async def cleanup(interaction: discord.Interaction, count: app_commands.Range[int, 1, 200] = 50):
     bot: HomelabBot = interaction.client
-    keep = {bot.state.get("status_card"), bot.state.get("control_card"), bot.state.get("claude_card"),
-            bot.state.get("commands_card")}
+    keep = {bot.state.get("claude_card"), bot.state.get("commands_card")}
     await interaction.response.defer(ephemeral=True, thinking=True)
     deleted = await interaction.channel.purge(limit=count, check=lambda m: m.id not in keep and not m.pinned)
     await interaction.followup.send(f"Cleared {len(deleted)} message(s).", ephemeral=True)
@@ -291,7 +286,7 @@ async def note(interaction: discord.Interaction, text: str):
     await interaction.response.send_message("Noted.", ephemeral=True)
 
 
-@app_commands.command(name="remind", description="Remind me: here in Discord and as a card on the TV")
+@app_commands.command(name="remind", description="Remind me here in Discord")
 @app_commands.describe(when="30m, 2h, 1h30m, or a time like 18:00", text="What to remind you about")
 @owner_only()
 async def remind_cmd(interaction: discord.Interaction, when: str, text: str):
@@ -353,74 +348,4 @@ async def new(interaction: discord.Interaction):
     await interaction.response.send_message("Fresh conversation. Claude won't remember the last one.", ephemeral=True)
 
 
-@app_commands.command(name="playtime", description="PS5 play time over the last 7 days, per game and per day")
-@owner_only()
-async def playtime_cmd(interaction: discord.Interaction):
-    games, per_day = await asyncio.to_thread(playtime.week)
-    total = sum(games.values())
-    items = [cards.header("PS5 this week", f"{playtime.fmt(total)} in the last 7 days" if total else
-                          "Nothing played in the last 7 days (the log started on 13 Nov 2026)")]
-    if games:
-        top = max(per_day.values()) or 1
-        items += [cards.divider(),
-                  cards.text("### 🎮 Games", *(f"**{g}** · {playtime.fmt(m)}" for g, m in list(games.items())[:10])),
-                  cards.text("### 📅 Days", *(
-                      f"{datetime.date.fromisoformat(d).strftime('%a')}  {'🟪' * round(m / top * 8) or '·'}  "
-                      f"{playtime.fmt(m) if m else ''}" for d, m in reversed(per_day.items())))]
-    await interaction.response.send_message(view=cards.Card(cards.card("accent", *items)), ephemeral=True)
-
-
-@app_commands.command(name="wanted", description="The Wanted Level: what's wrong now, how long for, and the last 7 days")
-@owner_only()
-async def wanted_cmd(interaction: discord.Interaction):
-    bot: HomelabBot = interaction.client
-    w, now = bot.wanted, time.time()
-    stars, crimes = w.get("stars", 0), w.get("crimes", [])
-    if stars:
-        items = [cards.header(wanted.stars_text(stars), f"Wanted · {len(crimes)} on the rap sheet"), cards.divider(),
-                 cards.text(*(f"★  **{c['what']}** · since <t:{int(c['since'])}:R>"
-                              for c in crimes[:15]))]
-    else:
-        clean = now - w.get("clean_since", now)
-        best = max(w.get("best_clean", 0), clean)
-        items = [cards.header("No heat", f"Clean for {playtime.fmt(int(clean // 60))} · record {playtime.fmt(int(best // 60))}")]
-    today = datetime.datetime.now(LONDON).replace(hour=0, minute=0, second=0, microsecond=0)
-    days = [((today - datetime.timedelta(days=i)).timestamp(), min(now, (today - datetime.timedelta(days=i - 1)).timestamp()))
-            for i in range(6, -1, -1)]
-    first = (w.get("history") or [[now]])[0][0]  # the log started 16 Nov 2026
-    lines = [f"{datetime.datetime.fromtimestamp(d[0], LONDON).strftime('%a')}  " + (
-             "*no log yet*" if d[1] <= first else f"{wanted.stars_text(peak)}  "
-             f"{'wanted ' + playtime.fmt(int(secs // 60)) if secs >= 60 else ''}")
-             for d, (peak, secs) in zip(days, wanted.day_peaks(w.get("history", []), days))]
-    items += [cards.divider(), cards.text("### Last 7 days (highest level, time wanted)", *lines)]
-    await interaction.response.send_message(view=cards.Card(cards.card("red" if stars >= 3 else "gold" if stars else "green",
-                                                                       *items)), ephemeral=True)
-
-
-@app_commands.command(name="radio", description="Hideout Radio in your voice channel (or the Hideout Radio one): play, skip or stop")
-@app_commands.choices(action=[app_commands.Choice(name="Play", value="play"),
-                              app_commands.Choice(name="Skip", value="skip"),
-                              app_commands.Choice(name="Stop", value="stop")])
-@app_commands.check(is_crew)  # Shane and the Crew
-async def radio_cmd(interaction: discord.Interaction, action: str = "play"):
-    bot: HomelabBot = interaction.client
-    await interaction.response.defer(ephemeral=True)
-    if action == "skip":  # the same skip as the TV and the HA panel
-        if not await asyncio.to_thread(radio.may_skip, interaction.user.id, bot.owner_id):
-            await interaction.followup.send(radio.SKIP_BLOCKED, ephemeral=True)
-            return
-        await asyncio.to_thread(radio.skip)
-        await interaction.followup.send("Skipped: the next song starts in a few seconds.", ephemeral=True)
-        return
-    if action == "stop":
-        await bot.radio_stop()
-        await interaction.followup.send("Hideout Radio is off.", ephemeral=True)
-        return
-    member = bot.guild.get_member(interaction.user.id)
-    channel = member.voice.channel if member and member.voice and member.voice.channel else await bot.radio_channel()
-    await bot.radio_start(channel)
-    await interaction.followup.send(f"Hideout Radio is on in {channel.mention}. It leaves by itself under a minute after "
-                                    "everyone else does, and clears its messages.", ephemeral=True)
-
-
-COMMANDS = (getfile, setup, clip, type_cmd, cleanup, ask, new, note, playtime_cmd, remind_cmd, reminders, radio_cmd, wanted_cmd)
+COMMANDS = (getfile, setup, clip, type_cmd, cleanup, ask, new, note, remind_cmd, reminders)

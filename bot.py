@@ -1,31 +1,29 @@
 #!/usr/bin/env python3
-"""Shane's personal homelab Discord bot: builds its channels in a fresh server, keeps a live #status message, hands
-the current problems to Home Assistant, has #control buttons, talks to Claude in #claude and saves files dropped in
-#files. Only answers the application's owner."""
+"""Shane's personal Discord bot: builds its channels in a fresh server, talks to Claude in #claude, saves notes and
+files, opens links on the PC and fires /remind reminders. Only answers the application's owner (the Crew can only
+press Let me in). Slimmed 2026-12-10: status, alerts, TV, radio, GTA news and the control panel were removed."""
 import asyncio
+import datetime
 import logging
 import os
+import platform
 import time
 
 import discord
 from discord import app_commands
+from discord.ext import tasks
 from dotenv import load_dotenv
 
+import cards
 import claude_chat
-import collect
-import gaming
-import graphs
-import wanted
 
-from common import BOT_NAME, HERE, HOME, INBOX, URL_RE, app_command_error, load_state, log, run, save_attachments, save_state
-from views import ControlPanel, JoinDecision, StopClaude, WelcomeCard
-from commands import COMMANDS, copy_to_clipboard, radio_cmd, save_note
+from common import BOT_NAME, HERE, HOME, INBOX, LONDON, URL_RE, app_command_error, load_state, log, run, save_attachments, save_state
+from views import JoinDecision, StopClaude, WelcomeCard
+from commands import COMMANDS, copy_to_clipboard, save_note
 from server import ServerMixin
-from status import StatusMixin
-from radio_voice import RadioMixin
 
 
-class HomelabBot(ServerMixin, StatusMixin, RadioMixin, discord.Client):
+class HomelabBot(ServerMixin, discord.Client):
     def __init__(self):
         intents = discord.Intents.default()
         intents.message_content = True  # to see attachments in #files
@@ -35,37 +33,20 @@ class HomelabBot(ServerMixin, StatusMixin, RadioMixin, discord.Client):
         self.state = load_state()
         self.owner_id: int | None = None
         self.guild: discord.Guild | None = None
-        self.hot_count = 0
-        self.nohen = 0
-        self.radio_down, self.radio_healed = 0, 0.0  # minutes without the radio stream; last auto-restart
-        self.ha_fails = 0
         self.ready_once = False
-        self.graph_hist = graphs.History(os.path.join(HERE, "history.json"))
-        self.graph_at = 0.0
-        self.look = None  # last (colour, words) applied to the presence
-        self.renamed_at = 0.0
-        self.emoji: dict[str, str] = {}  # status-light key -> custom emoji
-        self.problems: dict[str, str] = {}  # the latest problems handed to Home Assistant
-        self.wanted = wanted.load()  # Wanted Level state (wanted.py, wanted.json)
         self.claude_lock = asyncio.Lock()  # one question to Claude at a time
-        self.radio_msg: discord.Message | None = None  # the /radio now-playing card
-        self.radio_song: tuple | None = None
-        self.radio_lock = asyncio.Lock()  # one now-playing card at a time
-        self.radio_empty_since: float | None = None
 
     # ---------- setup ----------
     async def setup_hook(self):
-        self.add_view(ControlPanel(self, self.state.get("channels", {}).get("logs", 0)))  # buttons keep working after restarts
         self.add_view(WelcomeCard())  # the Let me in button in #welcome
         self.add_dynamic_items(JoinDecision)  # Approve / Deny on join requests in #logs
         app = await self.application_info()
         self.owner_id = app.team.owner_id if app.team else app.owner.id
-        # Everything but /radio is hidden from the Crew's command list (needs Administrator, which the owner always
-        # has); the owner checks still refuse anyone else who finds them.
+        # Hidden from the Crew's command list (needs Administrator, which the owner always has); the owner checks
+        # still refuse anyone else who finds them.
         admin = discord.Permissions(administrator=True)
         for cmd in COMMANDS:
-            if cmd is not radio_cmd:
-                cmd.default_permissions = admin
+            cmd.default_permissions = admin
             self.tree.add_command(cmd)
         menu = app_commands.ContextMenu(name="Copy to PC clipboard", callback=copy_to_clipboard)
         menu.default_permissions = admin
@@ -86,14 +67,11 @@ class HomelabBot(ServerMixin, StatusMixin, RadioMixin, discord.Client):
         await self.build_server()
         await self.brand()
         await self.boss_role()
-        await self.load_emojis()
         try:
             await self.quiet_notifications()
         except discord.HTTPException as e:
             log.warning("Couldn't change the notification default: %s", e)
-        await self.post("logs", f"{BOT_NAME} is back online on {collect.platform.node()}.")
-        self.tick.start()
-        self.gta_news.start()
+        await self.post("logs", f"{BOT_NAME} is back online on {platform.node()}.")
         self.reminders.start()
 
     async def on_guild_join(self, guild: discord.Guild):
@@ -101,6 +79,26 @@ class HomelabBot(ServerMixin, StatusMixin, RadioMixin, discord.Client):
             self.ready_once = False
             await self.on_ready()
 
+
+    # ---------- /remind: due reminders (remind.py), checked every 15 s, kept in state.json ----------
+    @tasks.loop(seconds=15)
+    async def reminders(self):
+        now = time.time()
+        due = [r for r in self.state.get("reminders", []) if r["at"] <= now]
+        if not due:
+            return
+        self.state["reminders"] = [r for r in self.state.get("reminders", []) if r["at"] > now]
+        save_state(self.state)
+        for r in due:
+            c = self.guild.get_channel(r["channel"]) if self.guild else None
+            set_at = datetime.datetime.fromtimestamp(r["set"], LONDON)
+            try:
+                if c:  # the mention in the card still notifies
+                    await c.send(view=cards.Card(cards.card("gold", cards.text(
+                        "-# 🔔 REMINDER", f"## {r['text']}", f"<@{self.owner_id}> · set {set_at.strftime('%a %H:%M')}"))),
+                        allowed_mentions=discord.AllowedMentions(users=True))
+            except discord.HTTPException as e:
+                log.warning("Couldn't post a reminder: %s", e)
 
     # ---------- Claude ----------
     async def ask_claude(self, prompt: str, channel: discord.abc.Messageable, files: list[str] = ()):
@@ -146,7 +144,7 @@ class HomelabBot(ServerMixin, StatusMixin, RadioMixin, discord.Client):
                 await self.post("logs", f"Claude took {len(run.steps)} step(s) for “{said[:100]}”:\n```\n{steps}\n```",
                                 allowed_mentions=quiet)
 
-    # ---------- #links, #claude, #files ----------
+    # ---------- #links, #notes, #claude, #files ----------
     async def on_message(self, m: discord.Message):
         if m.author.id != self.owner_id:
             return
@@ -159,15 +157,6 @@ class HomelabBot(ServerMixin, StatusMixin, RadioMixin, discord.Client):
                 await m.add_reaction("✅")
                 await self.post("logs", f"Opened {len(urls)} link(s) on the PC")
             return
-        if m.channel.id == chans.get("tv") and m.content.strip():
-            note = await m.reply("Starting it on the TV… (a few seconds if the TV was off)", mention_author=False)
-            try:
-                title = await asyncio.to_thread(gaming.play_on_tv, m.content.strip())
-            except Exception as e:  # noqa: BLE001 - say what went wrong
-                return await note.edit(content=f"Couldn't play that: {e}")
-            await m.add_reaction("✅")
-            await note.edit(content=f"Playing on the TV: **{title}**")
-            return await self.post("logs", f"TV: playing {title}")
         if m.channel.id == chans.get("notes") and m.content.strip():
             await asyncio.to_thread(save_note, m.content.strip())
             return await m.add_reaction("📝")
